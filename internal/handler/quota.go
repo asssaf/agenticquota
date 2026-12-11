@@ -102,7 +102,21 @@ func (h *QuotaHandler) postQuota(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate quota details
-	for _, details := range req.Quota {
+	for name, details := range req.Quota {
+		if details.RemainingFraction < 0 || details.RemainingFraction > 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{
+				"error": "invalid quota: remaining fraction must be between 0 and 1",
+			})
+			return
+		}
+		// Clear reset details and skip reset validation for 100% quotas since the reset timer hasn't started
+		if details.RemainingFraction == 1.0 {
+			details.ResetTime = time.Time{}
+			details.ResetInSeconds = 0
+			req.Quota[name] = details
+			continue
+		}
 		if details.ResetTime.Before(time.Now()) {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{
@@ -114,13 +128,6 @@ func (h *QuotaHandler) postQuota(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{
 				"error": "invalid quota: remaining seconds must be positive",
-			})
-			return
-		}
-		if details.RemainingFraction < 0 || details.RemainingFraction > 1 {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]string{
-				"error": "invalid quota: remaining fraction must be between 0 and 1",
 			})
 			return
 		}

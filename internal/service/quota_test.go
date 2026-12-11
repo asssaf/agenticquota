@@ -358,3 +358,59 @@ func TestQuotaService_GetQuotaResetHistory_Deduplication(t *testing.T) {
 		t.Errorf("expected points[1] to be %v, got %v", resetTime2, points[1].ResetTime)
 	}
 }
+
+func TestQuotaService_GCP_100PercentIgnoresOldResetMetrics(t *testing.T) {
+	mockCli := &mockGCPClient{}
+	svc := &quotaService{
+		store: &gcpStore{
+			projectID: "test-project-123",
+			client:    mockCli,
+		},
+	}
+
+	oldResetTime := time.Date(2026, 7, 8, 10, 0, 52, 0, time.UTC)
+	partialPayload := model.QuotaResponse{
+		Quota: map[string]model.QuotaDetails{
+			"3p-5h": {
+				RemainingFraction: 0.6,
+				ResetTime:         oldResetTime,
+				ResetInSeconds:    3600,
+			},
+		},
+	}
+	if err := svc.SaveQuota(context.Background(), partialPayload); err != nil {
+		t.Fatalf("SaveQuota (partial) failed: %v", err)
+	}
+
+	fullPayload := model.QuotaResponse{
+		Quota: map[string]model.QuotaDetails{
+			"3p-5h": {
+				RemainingFraction: 1.0,
+				ResetTime:         time.Time{},
+				ResetInSeconds:    0,
+			},
+		},
+	}
+	if err := svc.SaveQuota(context.Background(), fullPayload); err != nil {
+		t.Fatalf("SaveQuota (full) failed: %v", err)
+	}
+
+	res, err := svc.GetQuota(context.Background())
+	if err != nil {
+		t.Fatalf("GetQuota failed: %v", err)
+	}
+
+	details, ok := res.Quota["3p-5h"]
+	if !ok {
+		t.Fatal("expected key '3p-5h' in retrieved quota")
+	}
+	if details.RemainingFraction != 1.0 {
+		t.Errorf("expected remaining fraction 1.0, got %f", details.RemainingFraction)
+	}
+	if !details.ResetTime.IsZero() {
+		t.Errorf("expected reset time to be zero, got %v", details.ResetTime)
+	}
+	if details.ResetInSeconds != 0 {
+		t.Errorf("expected reset in seconds to be 0, got %d", details.ResetInSeconds)
+	}
+}

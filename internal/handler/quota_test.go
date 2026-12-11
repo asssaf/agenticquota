@@ -481,3 +481,166 @@ func TestQuotaHandler_PostQuota_Success100PercentWithSuppliedReset(t *testing.T)
 		t.Errorf("expected reset_in_seconds to be 0, got: %d", details.ResetInSeconds)
 	}
 }
+
+func TestQuotaHandler_PostQuota_Success100PercentWithEpochOrZeroReset(t *testing.T) {
+	t.Setenv("QUOTA_API_KEY", "testkey")
+
+	t.Run("mixed payload with 100% epoch reset and active quota", func(t *testing.T) {
+		svc := service.NewQuotaService()
+		h := NewQuotaHandler(svc)
+
+		geminiReset := time.Now().Add(2 * time.Hour).Truncate(time.Second).UTC()
+		epochTime := time.Unix(0, 0).UTC()
+
+		payload := model.QuotaResponse{
+			Quota: map[string]model.QuotaDetails{
+				"3p-5h": {
+					RemainingFraction: 1.0,
+					ResetTime:         epochTime,
+					ResetInSeconds:    0,
+				},
+				"3p-weekly": {
+					RemainingFraction: 1.0,
+					ResetTime:         epochTime,
+					ResetInSeconds:    0,
+				},
+				"gemini-5h": {
+					RemainingFraction: 0.60430247,
+					ResetTime:         geminiReset,
+					ResetInSeconds:    8669,
+				},
+			},
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req, err := http.NewRequest("POST", "/api/v1/quota", bytes.NewBuffer(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-API-Key", "testkey")
+		req.Header.Set("Content-Type", "application/json")
+
+		rr := httptest.NewRecorder()
+		h.HandleQuota(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected status 200 OK, got: %d, response: %s", rr.Code, rr.Body.String())
+		}
+
+		reqGet, err := http.NewRequest("GET", "/api/v1/quota", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqGet.Header.Set("X-API-Key", "testkey")
+
+		rrGet := httptest.NewRecorder()
+		h.HandleQuota(rrGet, reqGet)
+
+		if rrGet.Code != http.StatusOK {
+			t.Fatalf("expected status 200 OK for GET, got: %d", rrGet.Code)
+		}
+
+		var resp model.QuotaResponse
+		if err := json.NewDecoder(rrGet.Body).Decode(&resp); err != nil {
+			t.Fatalf("failed to decode JSON response: %v", err)
+		}
+
+		for _, key := range []string{"3p-5h", "3p-weekly"} {
+			details, ok := resp.Quota[key]
+			if !ok {
+				t.Fatalf("expected %q key in quota response", key)
+			}
+			if details.RemainingFraction != 1.0 {
+				t.Errorf("%s: expected remaining_fraction 1.0, got: %f", key, details.RemainingFraction)
+			}
+			if !details.ResetTime.IsZero() {
+				t.Errorf("%s: expected reset_time to be zero, got: %v", key, details.ResetTime)
+			}
+			if details.ResetInSeconds != 0 {
+				t.Errorf("%s: expected reset_in_seconds to be 0, got: %d", key, details.ResetInSeconds)
+			}
+		}
+
+		geminiDetails, ok := resp.Quota["gemini-5h"]
+		if !ok {
+			t.Fatal("expected 'gemini-5h' key in quota response")
+		}
+		if geminiDetails.RemainingFraction != 0.60430247 {
+			t.Errorf("gemini-5h: expected remaining_fraction 0.60430247, got: %f", geminiDetails.RemainingFraction)
+		}
+		if !geminiDetails.ResetTime.Equal(geminiReset) {
+			t.Errorf("gemini-5h: expected reset_time %v, got: %v", geminiReset, geminiDetails.ResetTime)
+		}
+		if geminiDetails.ResetInSeconds != 8669 {
+			t.Errorf("gemini-5h: expected reset_in_seconds 8669, got: %d", geminiDetails.ResetInSeconds)
+		}
+	})
+
+	t.Run("100% quota with zero reset time and zero reset_in_seconds", func(t *testing.T) {
+		svc := service.NewQuotaService()
+		h := NewQuotaHandler(svc)
+
+		payload := model.QuotaResponse{
+			Quota: map[string]model.QuotaDetails{
+				"3p-5h": {
+					RemainingFraction: 1.0,
+					ResetTime:         time.Time{},
+					ResetInSeconds:    0,
+				},
+			},
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req, err := http.NewRequest("POST", "/api/v1/quota", bytes.NewBuffer(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-API-Key", "testkey")
+		req.Header.Set("Content-Type", "application/json")
+
+		rr := httptest.NewRecorder()
+		h.HandleQuota(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected status 200 OK, got: %d, response: %s", rr.Code, rr.Body.String())
+		}
+
+		reqGet, err := http.NewRequest("GET", "/api/v1/quota", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqGet.Header.Set("X-API-Key", "testkey")
+
+		rrGet := httptest.NewRecorder()
+		h.HandleQuota(rrGet, reqGet)
+
+		if rrGet.Code != http.StatusOK {
+			t.Fatalf("expected status 200 OK for GET, got: %d", rrGet.Code)
+		}
+
+		var resp model.QuotaResponse
+		if err := json.NewDecoder(rrGet.Body).Decode(&resp); err != nil {
+			t.Fatalf("failed to decode JSON response: %v", err)
+		}
+
+		details, ok := resp.Quota["3p-5h"]
+		if !ok {
+			t.Fatal("expected '3p-5h' key in quota response")
+		}
+		if details.RemainingFraction != 1.0 {
+			t.Errorf("expected remaining_fraction 1.0, got: %f", details.RemainingFraction)
+		}
+		if !details.ResetTime.IsZero() {
+			t.Errorf("expected reset_time to be zero, got: %v", details.ResetTime)
+		}
+		if details.ResetInSeconds != 0 {
+			t.Errorf("expected reset_in_seconds to be 0, got: %d", details.ResetInSeconds)
+		}
+	})
+}

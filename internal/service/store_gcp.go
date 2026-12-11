@@ -79,13 +79,15 @@ func (s *gcpStore) GetQuota(ctx context.Context) (model.QuotaResponse, error) {
 		}
 
 		var resetInSecs int64
-		if val, ok := resets[name].(int64); ok {
-			resetInSecs = val
-		}
-
 		var resetTime time.Time
-		if val, ok := times[name].(int64); ok {
-			resetTime = time.Unix(val, 0).UTC()
+		if fraction < 1.0 {
+			if val, ok := resets[name].(int64); ok {
+				resetInSecs = val
+			}
+
+			if val, ok := times[name].(int64); ok {
+				resetTime = time.Unix(val, 0).UTC()
+			}
 		}
 
 		quotaMap[name] = model.QuotaDetails{
